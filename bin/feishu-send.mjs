@@ -21,7 +21,7 @@ const __filename = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(__filename), "..");
 
 function loadConfig() {
-  const cfgPath = process.env.FEISHU_AGY_CONFIG || path.join(REPO_ROOT, "config", "config.json");
+  const cfgPath = process.env.WENYUANGE_CONFIG || process.env.FEISHU_AGY_CONFIG || path.join(REPO_ROOT, "config", "config.json");
   let raw = {};
   if (fs.existsSync(cfgPath)) {
     try {
@@ -29,7 +29,7 @@ function loadConfig() {
     } catch {}
   }
   return {
-    profile: String(raw.feishu_profile || process.env.FEISHU_PROFILE || "agy-bridge").trim(),
+    profile: String(raw.feishu_profile || process.env.FEISHU_PROFILE || "wenyuange").trim(),
     ownerOpenId: String(raw.owner_open_id || process.env.FEISHU_OWNER_OPEN_ID || "").trim(),
     larkCliBin: String(raw.lark_cli_bin || process.env.LARK_CLI_BIN || "").trim(),
   };
@@ -53,7 +53,7 @@ function resolvePythonBin() {
 
 const CFG = loadConfig();
 const LARK_BIN = resolveLarkCli(CFG);
-const BRIDGE_SCRIPT = path.join(REPO_ROOT, "src", "feishu_agy_bridge.py");
+const BRIDGE_SCRIPT = path.join(REPO_ROOT, "src", "wenyuange.py");
 const rawArgs = process.argv.slice(2);
 
 /** Normalize `--flag=val` into `["--flag", "val"]` and detect disallowed short flags / `--`. */
@@ -352,7 +352,7 @@ function finalizeOutbound(gateRes, cardMsgId, bubbleIds) {
 const policy = evaluateCommand(rawArgs);
 
 if (policy.mode === "block") {
-  process.stderr.write(`[feishu-agy-gate] Blocked: ${policy.reason}\n`);
+  process.stderr.write(`[wenyuange-gate] Blocked: ${policy.reason}\n`);
   process.exit(1);
 } else if (policy.mode === "passthrough") {
   const argsWithProfile = ["--profile", CFG.profile, ...policy.tokens];
@@ -365,7 +365,7 @@ if (policy.mode === "block") {
     });
   }
   child.on("error", (err) => {
-    process.stderr.write(`[feishu-agy-gate] Spawn error: ${err.message}\n`);
+    process.stderr.write(`[wenyuange-gate] Spawn error: ${err.message}\n`);
     process.exit(1);
   });
   child.on("exit", (code) => process.exit(code ?? 1));
@@ -386,18 +386,18 @@ if (policy.mode === "block") {
         rawPayload = JSON.stringify({ text: resolveMaybeAtFile(meta.inlineMarkdown) });
       }
     } catch (err) {
-      process.stderr.write(`[feishu-agy-gate] Payload read blocked: ${err.message}\n`);
+      process.stderr.write(`[wenyuange-gate] Payload read blocked: ${err.message}\n`);
       process.exit(1);
     }
 
     const gateRes = runPreSendGate(meta, rawPayload);
     if (!gateRes.allow_send) {
-      process.stderr.write(`[feishu-agy-gate] Blocked (${gateRes.reason || gateRes.error || "restricted"})\n`);
+      process.stderr.write(`[wenyuange-gate] Blocked (${gateRes.reason || gateRes.error || "restricted"})\n`);
       process.exit(1);
     }
     const payloadToSend = typeof gateRes.gated_content === "string" ? gateRes.gated_content : "";
     if (!payloadToSend) {
-      process.stderr.write("[feishu-agy-gate] Blocked (empty gated_content)\n");
+      process.stderr.write("[wenyuange-gate] Blocked (empty gated_content)\n");
       process.exit(1);
     }
 

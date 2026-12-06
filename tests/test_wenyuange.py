@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Offline unit test suite for feishu-agy-bridge (macOS + Windows)."""
+"""Offline unit test suite for WenYuanGe (macOS + Windows, Multi-Agent)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-import feishu_agy_bridge as fab  # noqa: E402
+import wenyuange as fab  # noqa: E402
 
 OWNER = "ou_test_owner_0001"
 
@@ -328,9 +328,8 @@ class TestFeishuAgyBridge(unittest.TestCase):
         cfg_file.write_text(json.dumps({"feishu_profile": "test-prof", "owner_open_id": OWNER}), encoding="utf-8")
         env_desk = {
             **os.environ,
-            "FEISHU_AGY_CONFIG": str(cfg_file),
+            "WENYUANGE_CONFIG": str(cfg_file),
             "ANTIGRAVITY_CONVERSATION_ID": "desk-0001",
-            "FEISHU_AGY_INTERNAL_SEND": "1",
         }
         for bad_args in (
             ["im", "+messages-send", "--user-id", OWNER, "--as", "user", "--text", "hi"],
@@ -347,7 +346,7 @@ class TestFeishuAgyBridge(unittest.TestCase):
         ):
             p = subprocess.run(["node", str(wrapper), *bad_args], capture_output=True, text=True, env=env_desk, timeout=10, check=False)
             self.assertNotEqual(p.returncode, 0, msg=f"expected block for {bad_args}")
-            self.assertIn("feishu-agy-gate", p.stderr)
+            self.assertIn("wenyuange-gate", p.stderr)
 
     def test_09_windows_path_case_insensitivity_and_nfkc_keywords(self) -> None:
         cfg_win = fab.BridgeConfig(
@@ -359,6 +358,53 @@ class TestFeishuAgyBridge(unittest.TestCase):
         self.assertTrue(cls._path_is_private("file:///c:/users/demo/documents/private/ledger.xlsx"))
         self.assertTrue(cls.has_private_skip("［＃ｐｒｉｖａｔｅ］\u200b测试"))
         self.assertLessEqual(len(fab.safe_idemp_key("cpbub", "om_" + "a" * 80)), 48)
+
+    def test_10_multi_agent_cli_adapter_and_quote_continuation(self) -> None:
+        feishu = FakeFeishu()
+        # Disabled by default -> fail closed cleanly
+        r_dis = fab.handle_inbound_event(
+            cfg=self.cfg,
+            store=self.store,
+            event={"chat_type": "p2p", "sender_type": "user", "sender_id": OWNER, "message_id": "om_codex_0", "msg_type": "text", "content": '{"text":"#codex 帮我检查单测"}'},
+            feishu=feishu,
+        )
+        self.assertFalse(r_dis["ok"])
+        self.assertEqual(r_dis["status"], "AGENT_DISABLED")
+
+        # Enable codex adapter -> `#codex` runs CLI, emits card + `<copy_block>` bubble, and quoting continues on codex!
+        self.cfg.agents["codex"] = {"enabled": True, "bin": "codex", "default_cwd": self.pub_ws}
+        seen_cmds: list[list[str]] = []
+
+        def fake_cli(cmd: list[str], cwd: str) -> tuple[int, str, str]:
+            seen_cmds.append(cmd)
+            return 0, "检查完毕，一切正常。\n\n<copy_block>\npytest -q\n</copy_block>", ""
+
+        r_ok = fab.handle_inbound_event(
+            cfg=self.cfg,
+            store=self.store,
+            event={"chat_type": "p2p", "sender_type": "user", "sender_id": OWNER, "message_id": "om_codex_1", "msg_type": "text", "content": '{"text":"#codex 帮我检查单测"}'},
+            feishu=feishu,
+            cli_runner=fake_cli,
+        )
+        self.assertTrue(r_ok["ok"])
+        self.assertEqual(r_ok["agent"], "codex")
+        self.assertEqual(len(r_ok["bubble_message_ids"]), 1)
+        card_mid = r_ok["card_message_id"]
+        bub_mid = r_ok["bubble_message_ids"][0]
+
+        # Quoting the short bubble routes back to codex with prior context!
+        r_cont = fab.handle_inbound_event(
+            cfg=self.cfg,
+            store=self.store,
+            event={"chat_type": "p2p", "sender_type": "user", "sender_id": OWNER, "message_id": "om_codex_2", "reply_to": bub_mid, "msg_type": "text", "content": '{"text":"再补一个边界用例"}'},
+            feishu=feishu,
+            cli_runner=fake_cli,
+        )
+        self.assertTrue(r_cont["ok"])
+        self.assertEqual(r_cont["agent"], "codex")
+        self.assertEqual(len(seen_cmds), 2)
+        self.assertIn("<prior_context>", seen_cmds[1][-1])
+        self.assertNotEqual(card_mid, r_cont["card_message_id"])
 
 
 if __name__ == "__main__":

@@ -73,6 +73,7 @@ MARKDOWN_FILE_LINK_RE = re.compile(r"\[([^\]]+)\]\(file://[^)]+\)", re.IGNORECAS
 
 DESKTOP_LIST_CMD_RE = re.compile(r"^\s*[#＃](?:桌面|会话|电脑会话|sessions?)\s*$", re.IGNORECASE)
 DESKTOP_CONT_CMD_RE = re.compile(r"^\s*[#＃](?:续接|续聊|resume)\s+[#＃]?([A-Za-z0-9_-]{1,40})(?:\s+|[:：]\s*)([\s\S]+)$", re.IGNORECASE)
+CLI_AGENT_CMD_RE = re.compile(r"^\s*[#＃](codex|claude)(?:\s+|[:：]\s*)([\s\S]+)$", re.IGNORECASE)
 MENU_INDEX_REPLY_RE = re.compile(r"^\s*[#＃]?(\d{1,2})(?:\s+|[:：.、]\s*)([\s\S]+)$")
 
 SESSION_MENU_KEY = "last_session_menu_json"
@@ -241,11 +242,19 @@ def discover_live_ls(daemon_dir: Path = DEFAULT_DAEMON_DIR) -> LiveLS | None:
 
 @dataclass
 class BridgeConfig:
-    feishu_profile: str = "agy-bridge"
+    feishu_profile: str = "wenyuange"
     owner_open_id: str = ""
+    default_agent: str = "antigravity"
     poll_interval_sec: float = 2.5
     completion_stable_sec: float = 5.0
     new_window_model: str = "flash"
+    agents: dict[str, dict[str, Any]] = field(
+        default_factory=lambda: {
+            "antigravity": {"enabled": True, "new_window_model": "flash"},
+            "codex": {"enabled": False, "bin": "codex", "default_cwd": str(Path.home())},
+            "claude": {"enabled": False, "bin": "claude", "default_cwd": str(Path.home())},
+        }
+    )
     private_paths: list[str] = field(default_factory=list)
     private_keywords: list[str] = field(default_factory=lambda: ["[#private]", "[#私密]"])
     redact_literals: list[str] = field(default_factory=list)
@@ -255,17 +264,26 @@ class BridgeConfig:
 
     @classmethod
     def load(cls, path: Path | None = None) -> "BridgeConfig":
-        cfg_path = path or Path(os.environ.get("FEISHU_AGY_CONFIG") or DEFAULT_CONFIG_PATH)
+        cfg_path = path or Path(os.environ.get("WENYUANGE_CONFIG") or os.environ.get("FEISHU_AGY_CONFIG") or DEFAULT_CONFIG_PATH)
         raw: dict[str, Any] = {}
         if cfg_path.is_file():
             raw = json.loads(cfg_path.read_text(encoding="utf-8"))
         db_val = raw.get("db_path")
+        raw_agents = raw.get("agents") if isinstance(raw.get("agents"), dict) else {}
+        agy_cfg = raw_agents.get("antigravity") if isinstance(raw_agents.get("antigravity"), dict) else {}
+        merged_agents: dict[str, dict[str, Any]] = {
+            "antigravity": {"enabled": True, "new_window_model": str(agy_cfg.get("new_window_model") or raw.get("new_window_model") or "flash")},
+            "codex": {"enabled": False, "bin": "codex", "default_cwd": str(Path.home()), **(raw_agents.get("codex") or {})},
+            "claude": {"enabled": False, "bin": "claude", "default_cwd": str(Path.home()), **(raw_agents.get("claude") or {})},
+        }
         return cls(
-            feishu_profile=str(raw.get("feishu_profile") or os.environ.get("FEISHU_PROFILE") or "agy-bridge").strip(),
+            feishu_profile=str(raw.get("feishu_profile") or os.environ.get("FEISHU_PROFILE") or "wenyuange").strip(),
             owner_open_id=str(raw.get("owner_open_id") or os.environ.get("FEISHU_OWNER_OPEN_ID") or "").strip(),
+            default_agent=str(raw.get("default_agent") or "antigravity").strip().lower(),
             poll_interval_sec=max(1.0, float(raw.get("poll_interval_sec") or 2.5)),
             completion_stable_sec=max(2.0, float(raw.get("completion_stable_sec") or 5.0)),
-            new_window_model=str(raw.get("new_window_model") or "flash").strip(),
+            new_window_model=str(merged_agents["antigravity"]["new_window_model"]),
+            agents=merged_agents,
             private_paths=[str(p) for p in (raw.get("private_paths") or []) if str(p).strip()],
             private_keywords=[str(k) for k in (raw.get("private_keywords") or ["[#private]", "[#私密]"]) if str(k).strip()],
             redact_literals=[str(x) for x in (raw.get("redact_literals") or []) if str(x).strip()],
@@ -1543,6 +1561,7 @@ def send_card_with_copy_bubbles(
     domain_tier: str,
     workspace_cue: str,
     binding_id: str = "",
+    job_id: str = "",
     template: str = "blue",
     now_ts: float | None = None,
 ) -> dict[str, Any]:
@@ -1570,6 +1589,7 @@ def send_card_with_copy_bubbles(
         source_conversation_id=conversation_id,
         workspace_cue=workspace_cue,
         domain_tier=TIER_RESTRICTED if restricted else domain_tier,
+        job_id=job_id,
         safe_summary=safe_sum,
         now_ts=now_ts,
     )
@@ -1585,10 +1605,91 @@ def send_card_with_copy_bubbles(
                 source_conversation_id=conversation_id,
                 workspace_cue=workspace_cue,
                 domain_tier=domain_tier,
+                job_id=job_id,
                 safe_summary=safe_sum,
                 now_ts=now_ts,
             )
     return {"ok": True, "card_message_id": card_mid, "binding_id": bnd, "bubble_message_ids": bubble_mids}
+
+
+def run_cli_agent_turn(
+    *,
+    agent_name: str,
+    prompt_text: str,
+    cfg: BridgeConfig,
+    store: BridgeStore,
+    feishu: FeishuClient | None = None,
+    feishu_message_id: str = "",
+    prior_summary: str = "",
+    cli_runner: Callable[[list[str], str], tuple[int, str, str]] | None = None,
+    now_ts: float | None = None,
+) -> dict[str, Any]:
+    """Multi-agent CLI adapter (`codex` / `claude`): runs locally with privacy & `<copy_block>` bubble pipeline."""
+    agent_key = agent_name.strip().lower()
+    acfg = cfg.agents.get(agent_key) or {}
+    if not acfg.get("enabled"):
+        msg = f"⚠️ 多 Agent 适配器 `{agent_key}` 尚未启用，请在 config/config.json 的 `agents.{agent_key}.enabled` 设为 `true`。"
+        return {"ok": False, "status": "AGENT_DISABLED", "agent": agent_key, "message": msg}
+
+    cls = PrivacyClassifier(cfg)
+    if cls.has_private_skip(prompt_text):
+        return {"ok": False, "status": "BLOCKED_PRIVATE_SKIP", "agent": agent_key, "message": "🔒 检测到私密跳过标记，已拦截执行。"}
+
+    cwd = os.path.expandvars(os.path.expanduser(str(acfg.get("default_cwd") or Path.home())))
+    tier = TIER_RESTRICTED if cls._path_is_private(cwd) else TIER_PERSONAL
+    bin_path = str(acfg.get("bin") or agent_key).strip()
+    full_prompt = prompt_text.strip()
+    if prior_summary and not is_restricted_tier(tier):
+        full_prompt = f"<prior_context>\n{prior_summary[:800]}\n</prior_context>\n\n### 新指令\n{full_prompt}"
+
+    if agent_key == "codex":
+        cmd = [bin_path, "exec", "--skip-git-repo-check", full_prompt]
+    elif agent_key == "claude":
+        cmd = [bin_path, "-p", full_prompt]
+    else:
+        return {"ok": False, "status": "UNSUPPORTED_AGENT", "agent": agent_key, "message": f"⚠️ 暂不支持的 Agent：{agent_key}"}
+
+    if cli_runner is not None:
+        rc, stdout_s, stderr_s = cli_runner(cmd, cwd)
+    else:
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=cwd if Path(cwd).is_dir() else None,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=180.0,
+                check=False,
+            )
+            rc, stdout_s, stderr_s = proc.returncode, proc.stdout or "", proc.stderr or ""
+        except Exception as exc:
+            rc, stdout_s, stderr_s = 1, "", str(exc)
+
+    if rc != 0:
+        return {"ok": False, "status": "AGENT_EXEC_FAILED", "agent": agent_key, "message": f"⚠️ `{agent_key}` 执行失败（exit={rc}）：{stderr_s.strip()[:160]}"}
+
+    reply_body = cls.redact_text(stdout_s.strip() or "（无文字输出）")[:2800]
+    if cls.has_private_skip(reply_body):
+        return {"ok": False, "status": "BLOCKED_PRIVATE_SKIP", "agent": agent_key, "message": "🔒 输出命中私密标记，未发往飞书。"}
+
+    cue = f"[{agent_key}] {Path(cwd).name}"
+    if feishu is not None and cfg.owner_open_id:
+        sent = send_card_with_copy_bubbles(
+            feishu=feishu,
+            store=store,
+            user_id=cfg.owner_open_id,
+            title=f"文渊阁 · {agent_key.upper()} 回复",
+            markdown_body=f"来源：{cue}\n\n{reply_body}\n\n---\n💬 左滑引用本卡即可继续向 `{agent_key}` 追问。",
+            conversation_id=f"{agent_key}:{feishu_message_id or uuid.uuid4().hex[:8]}",
+            domain_tier=tier,
+            workspace_cue=cue,
+            job_id=f"agent:{agent_key}",
+            now_ts=now_ts,
+        )
+        return {"ok": bool(sent.get("ok")), "agent": agent_key, "domain_tier": tier, **sent}
+    return {"ok": True, "agent": agent_key, "domain_tier": tier, "reply": reply_body}
 
 
 def list_active_sessions(
@@ -1677,6 +1778,7 @@ def handle_inbound_event(
     rpc_factory: Callable[[LiveLS], AntigravityRPCClient] = AntigravityRPCClient,
     conv_factory: Callable[[LiveLS], AntigravityConversationServiceClient] = AntigravityConversationServiceClient,
     mget_fetcher: Callable[[str], tuple[bool, list[dict[str, Any]], str]] | None = None,
+    cli_runner: Callable[[list[str], str], tuple[int, str, str]] | None = None,
     now_ts: float | None = None,
 ) -> dict[str, Any]:
     chat_type = str(event.get("chat_type") or "").strip().lower()
@@ -1705,6 +1807,24 @@ def handle_inbound_event(
             if ok_s and sent_mid and menu_res.get("menu"):
                 store.set_meta(f"session_menu:{sent_mid}", json.dumps(menu_res["menu"], ensure_ascii=False))
         return {"ok": True, "action": "list_sessions", "count": len(menu_res.get("items") or []), "message": menu_res["message"]}
+
+    # 1b. Multi-Agent CLI dispatch (`#codex <prompt>` / `#claude <prompt>`)
+    m_cli = CLI_AGENT_CMD_RE.match(text)
+    if m_cli:
+        ag_name, ag_prompt = m_cli.group(1).lower(), m_cli.group(2).strip()
+        res_cli = run_cli_agent_turn(
+            agent_name=ag_name,
+            prompt_text=ag_prompt,
+            cfg=cfg,
+            store=store,
+            feishu=feishu,
+            feishu_message_id=mid,
+            cli_runner=cli_runner,
+            now_ts=now_ts,
+        )
+        if not res_cli.get("ok") and feishu and res_cli.get("message"):
+            feishu.reply_text(mid, res_cli["message"], idemp_key=safe_idemp_key("agerr", mid))
+        return res_cli
 
     # 2. `#续接 <idx|prefix> <reply>` or quoting `#桌面` menu with `1 <reply>`
     target_ref, follow_text = "", ""
@@ -1760,6 +1880,22 @@ def handle_inbound_event(
     if parent_id:
         fetcher = mget_fetcher or (feishu.mget_message if feishu is not None else None)
         binding, q_title, q_body = resolve_quoted_binding(store=store, parent_id=parent_id, mget_fetcher=fetcher)
+        if binding and str(binding.get("job_id") or "").startswith("agent:"):
+            ag_name = str(binding["job_id"]).split(":", 1)[1].strip().lower()
+            res_cli = run_cli_agent_turn(
+                agent_name=ag_name,
+                prompt_text=text,
+                cfg=cfg,
+                store=store,
+                feishu=feishu,
+                feishu_message_id=mid,
+                prior_summary=str(binding.get("safe_summary") or q_body),
+                cli_runner=cli_runner,
+                now_ts=now_ts,
+            )
+            if not res_cli.get("ok") and feishu and res_cli.get("message"):
+                feishu.reply_text(mid, res_cli["message"], idemp_key=safe_idemp_key("agerr", mid))
+            return res_cli
         if binding and binding.get("source_conversation_id"):
             res = route_to_desktop(
                 cfg=cfg,
@@ -1783,9 +1919,9 @@ def handle_inbound_event(
             return res
 
     # 4. Unquoted / unrecognized message -> friendly help hint
-    hint = "请左滑引用桌面会话卡片或下方短气泡回复追问；也可发 `#桌面` 查看并续接当前活跃电脑会话。"
+    hint = "请左滑引用卡片或下方短气泡直接批红续聊；发 `#桌面` 查看活跃会话，或发 `#codex` / `#claude` 派发多 Agent 任务。"
     if feishu:
-        feishu.reply_text(mid, hint, idemp_key=f"help-{mid[-16:]}")
+        feishu.reply_text(mid, hint, idemp_key=safe_idemp_key("help", mid))
     return {"ok": True, "action": "help_hint", "message": hint}
 
 

@@ -1,9 +1,25 @@
 {
-  "feishu_profile": "agy-bridge",
+  "feishu_profile": "wenyuange",
   "owner_open_id": "ou_replace_with_your_feishu_open_id",
+  "default_agent": "antigravity",
   "poll_interval_sec": 2.5,
   "completion_stable_sec": 5.0,
-  "new_window_model": "flash",
+  "agents": {
+    "antigravity": {
+      "enabled": true,
+      "new_window_model": "flash"
+    },
+    "codex": {
+      "enabled": false,
+      "bin": "codex",
+      "default_cwd": "~/Projects"
+    },
+    "claude": {
+      "enabled": false,
+      "bin": "claude",
+      "default_cwd": "~/Projects"
+    }
+  },
   "private_paths": [
     "~/Documents/Private",
     "~/Work/Confidential"
