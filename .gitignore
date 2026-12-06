@@ -1,0 +1,23 @@
+# Local secrets & user configuration
+config/config.json
+.env
+.env.*
+
+# Runtime state, SQLite databases & logs
+data/
+logs/
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Isolated CLI tool install & dependencies
+tools/
+node_modules/
+
+# Python & OS artifacts
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+Thumbs.db
