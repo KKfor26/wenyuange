@@ -12,17 +12,21 @@
 
 ---
 
-## 一、一键部署：直接把这段话复制发给你的 AI
+## 一、零摩擦一键部署（直接把链接扔给你的 AI）
 
-打开本机的 **Antigravity (AGY)**、**Claude Code** 或 **Codex**，直接复制下面一段发给它，即可全自动体检、安装并分步引导（**绝不向 AI 泄露你的飞书 App Secret**）：
+不用手动敲命令，也不用复制长提示词。打开本机的 **Antigravity (AGY)**、**Claude Code** 或 **Codex**，直接发一句话即可：
 
 ```text
-请读取 GitHub 仓库 https://github.com/KKfor26/wenyuange 的 README.md，帮我在本机部署「文渊阁 (WenYuanGe)」（安全底线：严禁向我索要 App Secret，也不要读取我其他项目文件）：
-1. 只读体检：检查 Python >=3.10（macOS 用 python3，Windows 用 py -3）、Node.js >=20、Git，以及本机 Antigravity / Codex / Claude CLI 状态。
-2. 克隆与隔离安装：克隆仓库到本地 ~/wenyuange，在 ./tools/feishu-cli 局部安装锁定版本 @larksuite/cli@1.0.100（不改全局环境）。
-3. 引导飞书配置（不触碰密钥）：给我 README 第二节的批量权限 JSON，引导我在 open.feishu.cn 建个人免费机器人并先发布基础版；让我自己在本机终端跑 lark-cli --profile wenyuange config init 填凭证；随后跑 whoami 保持长连接在线，提醒我回控制台保存「长连接接收事件」+ im.message.receive_v1 并再次发布；我给机器人发一句话后，自动把识别出的 owner_open_id 写入 config/config.json。
-4. 验收上线：运行单元测试和 doctor 确认绿灯，启动 serve，并给我发 1 张带 <copy_block> 的测试卡完成手机端「收到」闭环验收。
+请克隆 https://github.com/KKfor26/wenyuange 并按 README.md 里的 AI 自动部署清单帮我完成体检、安装与飞书配置引导。
 ```
+
+### 给 AI 的自动部署执行清单（AI Agent Auto-Install Spec）
+
+> 当用户要求你部署本仓库时，严格按以下 4 步执行；**严禁向用户索要 `App Secret`，也不要读取用户其他项目的敏感文件**：
+> 1. **只读体检**：检查 Python `>=3.10`（macOS 用 `python3`，Windows 用 `py -3`）、Node.js `>=20`、Git，以及本机 Antigravity / Codex / Claude CLI 状态；缺失则先告知用户。
+> 2. **克隆与隔离安装**：将仓库克隆到 `~/wenyuange`（若尚未克隆），在 `./tools/feishu-cli` 局部安装锁定版本 `@larksuite/cli@1.0.100`（严禁污染全局 npm/pnpm）。
+> 3. **安全引导飞书配置（零触碰密钥）**：向用户展示下方第二节的批量权限 JSON，引导其在 `open.feishu.cn` 建个人免费机器人并先发布基础版；让用户在**本地交互终端**自行运行 `lark-cli --profile wenyuange config init` 输入凭证；接着运行 `whoami` 保持长连接在线，提示用户回飞书控制台保存「使用长连接接收事件」+ `im.message.receive_v1` 并再次发布；用户手机给机器人发一句话后，将自动识别出的 `owner_open_id` 写入 `config/config.json`。
+> 4. **验证与单卡闭环**：执行单元测试与 `doctor` 确认全部绿灯，启动 `serve`，并用当前会话发 1 张带 `<copy_block>` 的测试卡，等用户在手机飞书左滑回「收到」完成端到端验收。
 
 ---
 
