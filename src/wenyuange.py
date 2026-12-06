@@ -1919,7 +1919,7 @@ def handle_inbound_event(
             return res
 
     # 4. Unquoted / unrecognized message -> friendly help hint
-    hint = "请左滑引用卡片或下方短气泡直接批红续聊；发 `#桌面` 查看活跃会话，或发 `#codex` / `#claude` 派发多 Agent 任务。"
+    hint = "请左滑引用卡片或下方短气泡直接接话续跑；发 `#桌面` 查看活跃会话，或发 `#codex` / `#claude` 派发多 Agent 任务。"
     if feishu:
         feishu.reply_text(mid, hint, idemp_key=safe_idemp_key("help", mid))
     return {"ok": True, "action": "help_hint", "message": hint}

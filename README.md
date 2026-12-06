@@ -1,8 +1,8 @@
 # 文渊阁 (WenYuanGe)
 
-> **把手机飞书变成你的随身「司礼监」**：桌面多 Agent 各司其职递“票拟”卡片，你在外面左滑“批红”两个字，电脑原窗口无缝接着跑。
+> **你的多 Agent 赛博书房与随身指挥台**：电脑端是常驻运转的「赛博书房」，多路 AI 在里面跑任务、主动往手机飞书报进展和待拍板卡片；你在外面当总指挥——左滑卡片回一句，原窗口接着往下跑；路上冒出新想法，随手发过去也能直接跟进。
 
-- **左滑批红续聊**：引用任意卡片或短气泡直连原桌面会话；忙时严序排队、跑完自动释放，归档会话自动建置顶续接窗。
+- **左滑接话续跑**：引用任意卡片或短气泡直连电脑原会话；忙时严序排队、跑完自动释放，归档会话自动建置顶续接窗。
 - **免选字纯文本拆泡**：输出里的 `<copy_block>` 自动拆成卡片下方独立纯文本短气泡，手机长按整条复制，不再艰难划屏选字。
 - **多 Agent 底座 + 零公网部署**：原生接入桌面 **Antigravity (AGY)**，同时预置 **Codex / Claude Code** 多引擎路由与本地私密目录不出站门禁；走免费版飞书官方长连接，零公网 IP、零第三方 Python 依赖（支持 macOS & Windows）。
 
@@ -69,7 +69,7 @@ python3 src/wenyuange.py serve
 
 ---
 
-## 四、日常批红口令速查
+## 四、日常调度口令速查
 
 | 手机飞书操作 | 效果 |
 | :--- | :--- |
@@ -89,7 +89,7 @@ node bin/feishu-send.mjs im +messages-send --as bot --msg-type interactive --con
 
 ```mermaid
 flowchart LR
-    Phone["手机飞书\n(左滑批红 / 长按短气泡)"] <-->|官方出站 WebSocket| Bus["文渊阁 wenyuange.py\n(本人白名单 + 三轨路由 + FIFO)"]
+    Phone["手机飞书\n(左滑接话 / 抛新想法)"] <-->|官方出站 WebSocket| Bus["文渊阁 wenyuange.py\n(本人白名单 + 三轨路由 + FIFO)"]
     Bus <-->|SQLite WAL\nNOT NULL + CHECK| DB[("data/bridge_state.db")]
     Bus <-->|localhost Connect-RPC| AGY["Antigravity 桌面会话"]
     Bus <-->|本地 CLI 适配器| Multi["Codex / Claude Code"]
